@@ -44,6 +44,37 @@ let solveChain: Promise<unknown> = Promise.resolve();
 const flagStreak = new Map<string, number>();
 const FLAG_RESET_THRESHOLD = 3;
 
+/**
+ * Path to an unpacked captcha-solver extension to load into the solver window,
+ * set from the captcha config. Lets a no-key extension (hektCaptcha, NopeCHA
+ * free, etc.) solve in-place. Electron does not persist loaded extensions
+ * across boots, so this is tracked here and (re)loaded per partition on demand.
+ */
+let captchaExtensionPath = "";
+export function setCaptchaExtension(path: string): void {
+    captchaExtensionPath = path.trim();
+}
+
+/** Partitions an extension has already been loaded into this boot, to skip reloads. */
+const extensionLoaded = new Set<string>();
+
+async function ensureExtension(ses: Electron.Session, partition: string): Promise<void> {
+    if (!captchaExtensionPath) return;
+
+    const key = `${partition}::${captchaExtensionPath}`;
+    if (extensionLoaded.has(key)) return;
+
+    try {
+        const ext = await ses.loadExtension(captchaExtensionPath, { allowFileAccess: true });
+        extensionLoaded.add(key);
+        log.info("Captcha", `Loaded solver extension "${ext.name}" ${ext.version} into the solver window`);
+    } catch (err) {
+        // A bad path or an unsupported MV3 API should not kill the solve: the
+        // invisible pass may still work without the extension.
+        log.warn("Captcha", `Could not load solver extension from ${captchaExtensionPath}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+}
+
 function buildHtml(sitekey: string, rqdata: string | null): string {
     const sitekeyJson = JSON.stringify(sitekey);
     const rqdataJson = JSON.stringify(rqdata);
@@ -255,6 +286,11 @@ async function runSolve(
     const partition = partitionFor(account);
     const ses = session.fromPartition(partition);
     const html = buildHtml(challenge.sitekey, challenge.rqdata);
+
+    // Load the user's own captcha-solver extension into this partition, if one
+    // is configured, before the challenge page renders. It then solves in-place
+    // with no API key, on the account's own UA and route.
+    await ensureExtension(ses, partition);
 
     // Burnt partitions don't un-burn. If this account's last few solves all
     // failed, reset the jar before this attempt instead of letting the flagged

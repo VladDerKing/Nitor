@@ -146,6 +146,7 @@ anyone driving the headless CLI.
 | `join.*` | — | Discover behaviour: join cap, delays, member floor, verify keywords |
 | `captcha.provider` | `auto` | `auto` (chains built-in, NopeCHA, harvester, paid fallback), `nitor`, `nopecha`, `harvester`, `capsolver`, `2captcha`, `anticaptcha`, `capmonster` |
 | `captcha.nopechaKey` | empty | NopeCHA key (free tier available). Used by the nopecha provider and by auto |
+| `captcha.extensionPath` | empty | Path to an unpacked captcha-solver extension (hektCaptcha, NopeCHA, etc.) loaded into the solver window. Solves in-place with no API key. Unpacked folder only, not `.crx` |
 | `captcha.paidFallback` | `""` | In auto mode only: fall through to this paid provider if the free layers fail. Blank means never pay |
 
 ---

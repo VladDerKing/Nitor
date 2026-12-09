@@ -20,7 +20,7 @@ import {
 import { fetchSelf, refreshFingerprint } from "../engine/discord.js";
 import { AccountSession, createSessions } from "../engine/session.js";
 import { GuildJoiner, type JoinEvent, type JoinProgress } from "../engine/joiner.js";
-import { solveCaptchaInBrowser } from "./captchaBrowser.js";
+import { setCaptchaExtension, solveCaptchaInBrowser } from "./captchaBrowser.js";
 import { getTail, logBus, setConsoleOutput, setLogFile, type LogEntry } from "../engine/logger.js";
 import { GiftEngine, type DetectorStatus, type ClaimEvent, type EngineStats } from "../engine/engine.js";
 import { sendCodeForwardWebhook } from "../engine/webhook.js";
@@ -306,6 +306,7 @@ function registerIpc() {
     ipcMain.handle("config:save", (_event, payload: { config: unknown; prefs: Partial<AppPrefs>; }) => {
         config = normalizeConfig(payload.config);
         prefs = { ...prefs, ...payload.prefs };
+        setCaptchaExtension(config.captcha.extensionPath);
 
         try {
             writeStore(config, prefs);
@@ -550,6 +551,7 @@ if (!app.requestSingleInstanceLock()) {
         config = store.config;
         prefs = store.prefs;
         encryptionAvailable = store.encrypted;
+        setCaptchaExtension(config.captcha.extensionPath);
 
         registerIpc();
         createWindow();

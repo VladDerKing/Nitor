@@ -116,6 +116,7 @@ export interface CaptchaConfig {
     apiKey: string;
     nopechaKey: string;
     harvesterUrl: string;
+    extensionPath: string;
     paidFallback: PaidFallbackProvider;
     maxAttempts: number;
 }

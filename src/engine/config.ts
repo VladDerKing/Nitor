@@ -56,6 +56,13 @@ export interface CaptchaConfig {
     /** URL of a running CaptchaHarvester instance (e.g. http://127.0.0.1:5000). */
     harvesterUrl: string;
     /**
+     * Path to an unpacked captcha-solver browser extension (hektCaptcha,
+     * NopeCHA, etc.) to load into the solver window. Lets a no-key extension
+     * solve in-place, with no API key, on the account's own UA and proxy.
+     * Empty disables it.
+     */
+    extensionPath: string;
+    /**
      * In auto mode only: if set and the matching credentials are present, auto
      * falls through to this paid provider after the free layers fail. Never
      * charges unless the user opts in by picking a value here.
@@ -131,6 +138,7 @@ export function defaultConfig(): NitorConfig {
             apiKey: "",
             nopechaKey: "",
             harvesterUrl: "",
+            extensionPath: "",
             paidFallback: "",
             maxAttempts: 2,
         },
@@ -219,6 +227,7 @@ export function normalizeConfig(raw: unknown): NitorConfig {
             apiKey: typeof captcha.apiKey === "string" ? captcha.apiKey.trim() : "",
             nopechaKey: typeof captcha.nopechaKey === "string" ? captcha.nopechaKey.trim() : "",
             harvesterUrl: typeof captcha.harvesterUrl === "string" ? captcha.harvesterUrl.trim() : "",
+            extensionPath: typeof captcha.extensionPath === "string" ? captcha.extensionPath.trim() : "",
             paidFallback: isPaidFallbackProvider(captcha.paidFallback) ? captcha.paidFallback : "",
             maxAttempts: toNumber(captcha.maxAttempts, 2, 1, 5),
         },

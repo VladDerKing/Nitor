@@ -335,6 +335,23 @@ export function Settings({
                         </Field>
                     )}
 
+                    {(config.captcha.provider === "nitor" || config.captcha.provider === "auto") && (
+                        <Field
+                            label="Solver extension folder (no API key)"
+                            hint="Path to an unpacked captcha-solver extension (hektCaptcha, NopeCHA, etc.). It solves inside the window with no API key. Point it at the unpacked folder, e.g. %LOCALAPPDATA%\\Google\\Chrome\\User Data\\Default\\Extensions\\<id>\\<version>. Packed .crx is not supported."
+                        >
+                            <input
+                                className="input input--mono"
+                                value={config.captcha.extensionPath}
+                                placeholder="C:\\path\\to\\unpacked-extension"
+                                spellCheck={false}
+                                autoComplete="off"
+                                onChange={event =>
+                                    onChange({ ...config, captcha: { ...config.captcha, extensionPath: event.target.value } })}
+                            />
+                        </Field>
+                    )}
+
                     {config.captcha.provider === "auto" && (
                         <>
                             <Field
