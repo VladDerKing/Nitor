@@ -146,7 +146,7 @@ export class RedeemerPool {
                     };
                 }
 
-                if (this.captcha.provider !== "nitor" && this.captcha.provider !== "harvester" && !this.captcha.apiKey) {
+                if (this.captcha.provider !== "auto" && this.captcha.provider !== "nitor" && this.captcha.provider !== "harvester" && !this.captcha.apiKey) {
                     return {
                         success: false,
                         status: response.status,

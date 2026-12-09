@@ -469,7 +469,7 @@ export class GuildJoiner extends EventEmitter {
                 };
             }
 
-            if (this.captcha.provider !== "nitor" && this.captcha.provider !== "harvester" && !this.captcha.apiKey) {
+            if (this.captcha.provider !== "auto" && this.captcha.provider !== "nitor" && this.captcha.provider !== "harvester" && !this.captcha.apiKey) {
                 return {
                     ok: false,
                     error: "Captcha required but no solver API key is set",

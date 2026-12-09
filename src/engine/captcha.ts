@@ -37,7 +37,7 @@ const FATAL_SOLVER_CODES = new Set([
  * the enterprise rqdata is attached differ. CapMonster takes it as a bare `data`
  * string; the rest wrap it in `enterprisePayload`.
  */
-export type CaptchaProvider = "nitor" | "harvester" | "capsolver" | "2captcha" | "anticaptcha" | "capmonster";
+export type CaptchaProvider = "auto" | "nitor" | "harvester" | "capsolver" | "2captcha" | "anticaptcha" | "capmonster";
 
 /**
  * Injected by the Electron main process; solves inside a real browser window.
@@ -58,7 +58,7 @@ interface ProviderSpec {
     rqdataMode: "enterprisePayload" | "data";
 }
 
-export const CAPTCHA_PROVIDERS: Record<Exclude<CaptchaProvider, "nitor" | "harvester">, ProviderSpec> = {
+export const CAPTCHA_PROVIDERS: Record<Exclude<CaptchaProvider, "auto" | "nitor" | "harvester">, ProviderSpec> = {
     capsolver: {
         label: "CapSolver",
         baseUrl: "https://api.capsolver.com",
@@ -86,7 +86,7 @@ export const CAPTCHA_PROVIDERS: Record<Exclude<CaptchaProvider, "nitor" | "harve
 };
 
 export function isCaptchaProvider(value: unknown): value is CaptchaProvider {
-    return typeof value === "string" && (value === "nitor" || value === "harvester" || value in CAPTCHA_PROVIDERS);
+    return typeof value === "string" && (value === "auto" || value === "nitor" || value === "harvester" || value in CAPTCHA_PROVIDERS);
 }
 
 /** Discord's hCaptcha challenge, as returned in a 400 join body. */
@@ -168,6 +168,10 @@ export async function solveCaptcha(
     session?: AccountSession,
     harvesterUrl?: string,
 ): Promise<CaptchaSolution> {
+    if (provider === "auto") {
+        return solveWithAutoChain(apiKey, challenge, isAborted, browserSolver, session, harvesterUrl);
+    }
+
     if (provider === "nitor") {
         if (!browserSolver) return { ok: false, error: "Built-in solver is only available in the desktop app" };
         if (!session) return { ok: false, error: "Built-in solver needs an account session to match the route" };
@@ -459,4 +463,53 @@ async function solveHarvesterQueue(
 function providerError(spec: ProviderSpec, data: CreateTaskResponse | TaskResultResponse): string {
     const parts = [data.errorCode, data.errorDescription].filter(Boolean);
     return parts.length > 0 ? `${spec.label}: ${parts.join(" - ")}` : `${spec.label} returned an unknown error`;
+}
+
+/**
+ * Walks the free solver layers in order of speed and cost: the built-in
+ * invisible-mode window first (no network, no fee), then a human-in-loop
+ * CaptchaHarvester if its URL is set. Each layer is skipped when its
+ * prerequisites are missing, so the chain reports a concrete reason when it
+ * cannot solve rather than a generic timeout.
+ */
+async function solveWithAutoChain(
+    apiKey: string,
+    challenge: CaptchaChallenge,
+    isAborted: () => boolean,
+    browserSolver?: BrowserSolver,
+    session?: AccountSession,
+    harvesterUrl?: string,
+): Promise<CaptchaSolution> {
+    const skipped: string[] = [];
+
+    if (browserSolver && session) {
+        log.info("Captcha", "Auto chain: trying built-in invisible solver");
+        const built = await browserSolver(challenge, isAborted, session);
+        if (built.ok) return built;
+        log.warn("Captcha", `Built-in solver failed: ${built.error}, falling through`);
+        if (isAborted()) return built;
+    } else {
+        skipped.push(browserSolver ? "nitor needs an account session" : "nitor is desktop-app only");
+    }
+
+    if (harvesterUrl) {
+        log.info("Captcha", "Auto chain: falling back to Harvester");
+        const harvested = await solveWithHarvester(harvesterUrl, challenge, isAborted);
+        if (harvested.ok) return harvested;
+        log.warn("Captcha", `Harvester failed: ${harvested.error}`);
+        if (isAborted()) return harvested;
+    } else {
+        skipped.push("no harvester URL set");
+    }
+
+    // Paid APIs are opt-in; auto never silently charges a key. If apiKey is
+    // present the user picked a paid provider explicitly, not "auto".
+    void apiKey;
+
+    return {
+        ok: false,
+        error: skipped.length > 0
+            ? `Auto chain exhausted (${skipped.join("; ")})`
+            : "Auto chain exhausted",
+    };
 }

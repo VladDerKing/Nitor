@@ -13,6 +13,7 @@ const PRESENCES: { value: Presence; label: string; }[] = [
 ];
 
 const CAPTCHA_PROVIDERS: { value: CaptchaProvider; label: string; }[] = [
+    { value: "auto", label: "Auto — try built-in, fall back to harvester" },
     { value: "nitor", label: "Built-in (no API key)" },
     { value: "harvester", label: "CaptchaHarvester" },
     { value: "capsolver", label: "CapSolver" },
@@ -222,11 +223,13 @@ export function Settings({
                     <div className="form-grid">
                         <Field
                             label="Solver"
-                            hint={config.captcha.provider === "nitor"
-                                ? "Solves captchas in a browser window. May need manual clicks if hCaptcha shows a visual challenge."
-                                : config.captcha.provider === "harvester"
-                                    ? "Fetches tokens from a running CaptchaHarvester instance. Free, but needs a browser window open somewhere."
-                                    : "2Captcha, Anti-Captcha and CapMonster take small top-ups. CapSolver needs a larger first deposit."}
+                            hint={config.captcha.provider === "auto"
+                                ? "Tries the built-in invisible-mode solver first, then falls back to the harvester if its URL is set. No paid API is ever charged in this mode."
+                                : config.captcha.provider === "nitor"
+                                    ? "Solves captchas in a browser window. May need manual clicks if hCaptcha shows a visual challenge."
+                                    : config.captcha.provider === "harvester"
+                                        ? "Fetches tokens from a running CaptchaHarvester instance. Free, but needs a browser window open somewhere."
+                                        : "2Captcha, Anti-Captcha and CapMonster take small top-ups. CapSolver needs a larger first deposit."}
                         >
                             <select
                                 className="select"
@@ -267,7 +270,7 @@ export function Settings({
                         </Field>
                     </div>
 
-                    {config.captcha.provider !== "nitor" && config.captcha.provider !== "harvester" && (
+                    {config.captcha.provider !== "auto" && config.captcha.provider !== "nitor" && config.captcha.provider !== "harvester" && (
                         <Field
                             label="API key"
                             hint="Used on the Discover page when a detector hits Discord's hCaptcha while joining. Fresh accounts almost always do. Leave empty to skip captcha-blocked servers."
@@ -285,7 +288,7 @@ export function Settings({
                         </Field>
                     )}
 
-                    {config.captcha.provider === "harvester" && (
+                    {(config.captcha.provider === "harvester" || config.captcha.provider === "auto") && (
                         <Field
                             label="Harvester URL"
                             hint="Address of a running CaptchaHarvester instance with discord.com as the target domain. Start the harvester first, then paste the URL here."

@@ -1,7 +1,7 @@
 import { BrowserWindow, session } from "electron";
 
 import type { CaptchaChallenge, CaptchaSolution } from "../engine/captcha.js";
-import { userAgent } from "../engine/discord.js";
+import { secChUa, userAgent } from "../engine/discord.js";
 import * as log from "../engine/logger.js";
 import type { AccountSession } from "../engine/session.js";
 import { startProxyRelay, type ProxyRelay } from "./proxyRelay.js";
@@ -31,6 +31,29 @@ function buildHtml(sitekey: string, rqdata: string | null): string {
 <head>
 <meta charset="utf-8">
 <title>Nitor — Captcha</title>
+<script>
+    // Fingerprint shims: hCaptcha's risk engine reads these before scoring the
+    // session. A missing or "true" webdriver flag is a strong bot signal; the
+    // other overrides line the invisible-window profile up with a plain
+    // Chrome-on-Windows session.
+    try {
+        Object.defineProperty(navigator, "webdriver", { get: function () { return undefined; }, configurable: true });
+        Object.defineProperty(navigator, "languages", { get: function () { return ["en-US", "en"]; }, configurable: true });
+        Object.defineProperty(navigator, "platform", { get: function () { return "Win32"; }, configurable: true });
+        Object.defineProperty(navigator, "hardwareConcurrency", { get: function () { return 8; }, configurable: true });
+        Object.defineProperty(navigator, "deviceMemory", { get: function () { return 8; }, configurable: true });
+        Object.defineProperty(navigator, "maxTouchPoints", { get: function () { return 0; }, configurable: true });
+        // Chrome exposes a non-empty plugins array even in headless-less sessions.
+        Object.defineProperty(navigator, "plugins", {
+            get: function () { return [{ name: "PDF Viewer" }, { name: "Chrome PDF Viewer" }, { name: "Chromium PDF Viewer" }]; },
+            configurable: true,
+        });
+        // window.chrome is a loose signal, but an undefined one is cheap to flag.
+        if (!window.chrome) window.chrome = { runtime: {} };
+    } catch (err) {
+        console.log("fingerprint shim error: " + String(err));
+    }
+</script>
 <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -152,6 +175,19 @@ export async function solveCaptchaInBrowser(
 
     ses.setUserAgent(userAgent());
 
+    // hCaptcha scores the request headers as part of its risk check. Injecting
+    // the Chrome-Windows sec-ch-ua triplet and an Accept-Language that matches
+    // navigator.languages above keeps the HTTP fingerprint and the JS
+    // fingerprint from contradicting each other.
+    ses.webRequest.onBeforeSendHeaders((details, callback) => {
+        const headers = { ...details.requestHeaders };
+        headers["Accept-Language"] = "en-US,en;q=0.9";
+        headers["sec-ch-ua"] = secChUa();
+        headers["sec-ch-ua-mobile"] = "?0";
+        headers["sec-ch-ua-platform"] = "\"Windows\"";
+        callback({ requestHeaders: headers });
+    });
+
     // The window has to leave from the same address as the account, or hCaptcha
     // issues a token bound to this machine while the join that submits it comes
     // from the proxy. The relay is what carries the credentials, since Chromium
@@ -175,6 +211,24 @@ export async function solveCaptchaInBrowser(
         // The partition is reused, so a proxy removed from the account has to be
         // cleared or the window keeps using the previous one.
         await ses.setProxy({ mode: "direct" });
+    }
+
+    // Warm up the partition with a plain discord.com visit before the challenge
+    // page renders. The handler is already in place, so this hop goes through
+    // the account's proxy and lands the __dcfduid / __sdcfduid cookies and any
+    // CF marker in the jar. A brand-new partition arriving straight at the
+    // sitekey page reads as "no history", which depresses invisible-mode pass
+    // rate; a short warm-up fixes most of that gap without being slow.
+    const warmupTarget = "https://discord.com/app";
+    try {
+        const warm = await ses.fetch(warmupTarget, {
+            method: "GET",
+            bypassCustomProtocolHandlers: true,
+            headers: { "User-Agent": userAgent() },
+        });
+        log.info("Captcha", `Warm-up ${warmupTarget} -> ${warm.status} for ${account.label}`);
+    } catch (err) {
+        log.warn("Captcha", `Warm-up for ${account.label} failed: ${err instanceof Error ? err.message : String(err)}`);
     }
 
     // Scoped to this session, so it never touches the app's own windows.

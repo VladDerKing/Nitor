@@ -108,7 +108,7 @@ export interface JoinHistoryRow {
     error?: string;
 }
 
-export type CaptchaProvider = "nitor" | "harvester" | "capsolver" | "2captcha" | "anticaptcha" | "capmonster";
+export type CaptchaProvider = "auto" | "nitor" | "harvester" | "capsolver" | "2captcha" | "anticaptcha" | "capmonster";
 
 export interface CaptchaConfig {
     provider: CaptchaProvider;
