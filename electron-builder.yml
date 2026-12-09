@@ -1,0 +1,40 @@
+appId: com.nitor.app
+productName: Nitor
+copyright: Copyright © 2026 Nitor Contributors
+
+directories:
+  output: release
+
+files:
+  - out/**/*
+  - package.json
+
+# Loaded at runtime for the tray and notification icons.
+extraResources:
+  - from: resources/icon.png
+    to: icon.png
+
+asar: true
+# `ws` ships pure JS; its native speedups are optional and not installed.
+npmRebuild: false
+nodeGypRebuild: false
+
+win:
+  icon: resources/icon.png
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Nitor
+
+portable:
+  artifactName: ${productName}-${version}-portable.${ext}

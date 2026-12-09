@@ -1,0 +1,289 @@
+import { BrowserWindow, session } from "electron";
+
+import type { CaptchaChallenge, CaptchaSolution } from "../engine/captcha.js";
+import { userAgent } from "../engine/discord.js";
+import * as log from "../engine/logger.js";
+import type { AccountSession } from "../engine/session.js";
+import { startProxyRelay, type ProxyRelay } from "./proxyRelay.js";
+
+const SOLVE_TIMEOUT_MS = 120_000;
+
+/**
+ * One reused partition per account, not one per solve and not one shared by
+ * all of them. hCaptcha scores a profile partly on its history, so a jar that
+ * survives between joins passes more often than a blank profile each time; but
+ * sharing a single profile across accounts on different proxies would show one
+ * browser jumping address, which is worse than having no history at all.
+ */
+function partitionFor(account: AccountSession) {
+    return `persist:nitor-captcha-${account.id}`;
+}
+
+/** The handler is registered per solve, so two at once would fight over it. */
+let solving = false;
+
+function buildHtml(sitekey: string, rqdata: string | null): string {
+    const sitekeyJson = JSON.stringify(sitekey);
+    const rqdataJson = JSON.stringify(rqdata);
+
+    return `<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Nitor — Captcha</title>
+<style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 100vh;
+        background: #1a1a2e;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        color: #c8c8d4;
+    }
+    #wrap {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 16px;
+    }
+    #status { font-size: 13px; opacity: 0.7; }
+</style>
+</head>
+<body>
+<div id="wrap">
+    <div id="status">Solving…</div>
+    <div id="hcap"></div>
+</div>
+<script src="https://js.hcaptcha.com/1/api.js?onload=__onHcaptchaLoad&render=explicit" async defer></script>
+<script>
+    var SITEKEY = ${sitekeyJson};
+    var RQDATA = ${rqdataJson};
+
+    window.onerror = function (msg, src, line) {
+        console.log("page onerror: " + msg + " @" + src + ":" + line);
+    };
+    window.addEventListener("unhandledrejection", function (e) {
+        var r = e.reason;
+        console.log("page unhandledrejection: " + ((r && r.message) || String(r)));
+    });
+
+    function __onHcaptchaLoad() {
+        try {
+            var config = {
+                sitekey: SITEKEY,
+                size: "invisible",
+                callback: function (token) {
+                    document.getElementById("status").textContent = "Solved!";
+                    console.log("NITOR:SOLVED:" + token);
+                },
+                "open-callback": function () {
+                    console.log("NITOR:SHOW");
+                },
+                "close-callback": function () {
+                    console.log("hcaptcha close-callback fired");
+                },
+                "expired-callback": function () {
+                    console.log("hcaptcha expired-callback fired");
+                },
+                "chalexpired-callback": function () {
+                    console.log("NITOR:FAILED:Challenge expired");
+                },
+                "error-callback": function (err) {
+                    console.log("NITOR:FAILED:" + String(err || "unknown"));
+                },
+            };
+
+            // Discord's hCaptcha is enterprise, so the rqdata from the 400 body
+            // has to ride along or the solved token is refused on resubmit.
+            // hCaptcha reads it from the render config and again from execute;
+            // both are set because which one applies varies by widget build.
+            if (RQDATA) config.rqdata = RQDATA;
+
+            var wid = hcaptcha.render("hcap", config);
+
+            var opts = { async: true };
+            if (RQDATA) opts.rqdata = RQDATA;
+
+            var run = hcaptcha.execute(wid, opts);
+            if (run && typeof run.then === "function") {
+                run.then(function (res) {
+                    var token = res && (res.response || res.token);
+                    if (token) console.log("NITOR:SOLVED:" + token);
+                }).catch(function (err) {
+                    console.log("NITOR:FAILED:" + String(err || "execute rejected"));
+                });
+            }
+        } catch (err) {
+            console.log("NITOR:FAILED:" + String(err));
+        }
+    }
+</script>
+</body>
+</html>`;
+}
+
+/**
+ * Solves an hCaptcha challenge in a real Chromium window instead of paying a
+ * solver API.
+ *
+ * Discord's sitekey is registered against discord.com, so the page is served
+ * from that origin through a session protocol handler; a file:// or localhost
+ * origin is rejected by hCaptcha outright. Invisible mode passes without any
+ * interaction when the profile looks clean enough, and the window is only shown
+ * if hCaptcha decides to put up a visual challenge.
+ */
+export async function solveCaptchaInBrowser(
+    challenge: CaptchaChallenge,
+    isAborted: () => boolean,
+    account: AccountSession,
+): Promise<CaptchaSolution> {
+    if (challenge.service !== "hcaptcha") {
+        return { ok: false, error: `Unsupported captcha service: ${challenge.service}` };
+    }
+
+    if (solving) return { ok: false, error: "Another captcha is already being solved" };
+    solving = true;
+
+    const partition = partitionFor(account);
+    const ses = session.fromPartition(partition);
+    const html = buildHtml(challenge.sitekey, challenge.rqdata);
+
+    ses.setUserAgent(userAgent());
+
+    // The window has to leave from the same address as the account, or hCaptcha
+    // issues a token bound to this machine while the join that submits it comes
+    // from the proxy. The relay is what carries the credentials, since Chromium
+    // will not take them for this kind of request.
+    let relay: ProxyRelay | null = null;
+
+    if (account.proxy) {
+        try {
+            relay = await startProxyRelay(account.proxy);
+            await ses.setProxy({ proxyRules: `http://127.0.0.1:${relay.port}` });
+            log.info("Captcha", `Solver window routed through ${account.proxy.label} for ${account.label}`);
+        } catch (err) {
+            solving = false;
+            await relay?.close();
+            return {
+                ok: false,
+                error: `Could not put the solver window on ${account.proxy.label}: ${err instanceof Error ? err.message : String(err)}`,
+            };
+        }
+    } else {
+        // The partition is reused, so a proxy removed from the account has to be
+        // cleared or the window keeps using the previous one.
+        await ses.setProxy({ mode: "direct" });
+    }
+
+    // Scoped to this session, so it never touches the app's own windows.
+    ses.protocol.handle("https", async request => {
+        const url = new URL(request.url);
+        if (url.hostname === "discord.com" && url.pathname === "/nitor-captcha") {
+            return new Response(html, {
+                headers: { "Content-Type": "text/html; charset=utf-8" },
+            });
+        }
+
+        // ses.fetch, not net.fetch: net.fetch issues from the default session,
+        // which would strand hCaptcha's own calls outside this partition and
+        // lose the cookies its challenge flow depends on. bypass stops the
+        // forwarded request from re-entering this handler.
+        try {
+            const response = await ses.fetch(request, { bypassCustomProtocolHandlers: true });
+            if (request.method !== "GET" || !response.ok) {
+                log.info("CaptchaNet", `${request.method} ${url.hostname}${url.pathname} -> ${response.status}`);
+            }
+            return response;
+        } catch (err) {
+            log.error("CaptchaNet", `${request.method} ${url.hostname}${url.pathname} FAILED: ${err instanceof Error ? err.message : String(err)}`);
+            throw err;
+        }
+    });
+
+    return new Promise<CaptchaSolution>(resolve => {
+        let settled = false;
+        let win: BrowserWindow | null = null;
+
+        function finish(result: CaptchaSolution) {
+            if (settled) return;
+            settled = true;
+
+            clearInterval(abortWatch);
+            clearTimeout(timer);
+            ses.protocol.unhandle("https");
+            void relay?.close();
+            solving = false;
+
+            if (win && !win.isDestroyed()) win.close();
+            resolve(result);
+        }
+
+        const abortWatch = setInterval(() => {
+            if (isAborted()) finish({ ok: false, error: "Captcha solve abandoned, run stopped" });
+        }, 250);
+
+        const timer = setTimeout(() => {
+            finish({ ok: false, error: `Browser captcha timed out after ${SOLVE_TIMEOUT_MS / 1000}s` });
+        }, SOLVE_TIMEOUT_MS);
+
+        try {
+            win = new BrowserWindow({
+                width: 400,
+                height: 580,
+                show: false,
+                title: "Nitor — Solve Captcha",
+                autoHideMenuBar: true,
+                resizable: false,
+                webPreferences: {
+                    partition,
+                    contextIsolation: true,
+                    sandbox: true,
+                    nodeIntegration: false,
+                },
+            });
+
+            // console.log is the bridge out of the page: a sandboxed window with
+            // no preload has no other channel, and the page is ours.
+            win.webContents.on("console-message", (_event, _level, message) => {
+                if (message.startsWith("NITOR:SOLVED:")) {
+                    const token = message.slice("NITOR:SOLVED:".length);
+                    if (token) {
+                        // hCaptcha reports a solve through both the render
+                        // callback and the execute promise, so this guards the
+                        // log; finish() already ignores the second call.
+                        if (!settled) log.info("Captcha", "Built-in solver produced a token");
+                        finish({ ok: true, token, rqtoken: challenge.rqtoken });
+                    }
+                } else if (message === "NITOR:SHOW") {
+                    log.info("Captcha", "hCaptcha put up a visual challenge, opening the window");
+                    if (win && !win.isDestroyed()) {
+                        win.show();
+                        win.focus();
+                    }
+                } else if (message.startsWith("NITOR:FAILED:")) {
+                    const error = message.slice("NITOR:FAILED:".length) || "hCaptcha error";
+                    log.warn("Captcha", `Built-in solver failed: ${error}`);
+                    finish({ ok: false, error });
+                } else {
+                    log.info("CaptchaPage", message.slice(0, 300));
+                }
+            });
+
+            win.webContents.on("did-fail-load", (_event, code, description, validatedURL) => {
+                log.error("CaptchaPage", `did-fail-load ${code} ${description} ${validatedURL}`);
+            });
+
+            win.on("closed", () => {
+                finish({ ok: false, error: "Captcha window was closed" });
+            });
+
+            win.loadURL("https://discord.com/nitor-captcha").catch(err => {
+                finish({ ok: false, error: err instanceof Error ? err.message : String(err) });
+            });
+        } catch (err) {
+            finish({ ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+    });
+}

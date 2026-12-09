@@ -1,0 +1,97 @@
+:root {
+  /* Surfaces — near-black with a cool cast, so the violet accent reads warm against it. */
+  --bg-base: #09090e;
+  --bg-sunken: #06060a;
+  --bg-surface: #101017;
+  --bg-raised: #16161f;
+  --bg-overlay: #1b1b25;
+  --bg-hover: rgba(255, 255, 255, 0.034);
+  --bg-active: rgba(255, 255, 255, 0.06);
+
+  --border-subtle: #1b1b25;
+  --border: #25252f;
+  --border-strong: #33333f;
+
+  --text-primary: #ececf1;
+  --text-secondary: #9a9aaa;
+  --text-tertiary: #6a6a7a;
+  --text-disabled: #474753;
+
+  --accent: #7c5cff;
+  --accent-hover: #8e73ff;
+  --accent-press: #6b4af0;
+  --accent-text: #b6a3ff;
+  --accent-muted: rgba(124, 92, 255, 0.13);
+  --accent-border: rgba(124, 92, 255, 0.34);
+  --accent-glow: rgba(124, 92, 255, 0.4);
+
+  --success: #3ecf8e;
+  --success-text: #6fe0ac;
+  --success-muted: rgba(62, 207, 142, 0.13);
+  --success-border: rgba(62, 207, 142, 0.3);
+
+  --danger: #f0616d;
+  --danger-text: #ff8c95;
+  --danger-muted: rgba(240, 97, 109, 0.13);
+  --danger-border: rgba(240, 97, 109, 0.3);
+
+  --warn: #f5a623;
+  --warn-text: #ffc05c;
+  --warn-muted: rgba(245, 166, 35, 0.13);
+  --warn-border: rgba(245, 166, 35, 0.3);
+
+  --info: #4aa3ff;
+  --info-text: #7dbcff;
+  --info-muted: rgba(74, 163, 255, 0.13);
+
+  --font-sans: "Inter", "Inter Variable", "Segoe UI Variable Text", "Segoe UI",
+    system-ui, -apple-system, "Helvetica Neue", sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", "SF Mono", "Consolas",
+    "Liberation Mono", monospace;
+
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 26px;
+  --text-3xl: 34px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  --radius-sm: 6px;
+  --radius: 9px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-full: 999px;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow: 0 4px 16px rgba(0, 0, 0, 0.42);
+  --shadow-lg: 0 16px 48px rgba(0, 0, 0, 0.55);
+
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --fast: 120ms;
+  --normal: 200ms;
+  --slow: 320ms;
+
+  --titlebar-h: 38px;
+  --sidebar-w: 216px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

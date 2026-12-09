@@ -1,0 +1,14 @@
+node_modules/
+dist/
+out/
+release/
+config.json
+resources/icon.png
+*.tsbuildinfo
+
+# Local-only agent context (not published)
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+.claude/
+.cursor/

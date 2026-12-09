@@ -1,0 +1,47 @@
+{
+  "detectors": [
+    {
+      "token": "YOUR_DETECTOR_ACCOUNT_TOKEN",
+      "label": "Detector-1",
+      "proxy": "host:port:user:pass"
+    }
+  ],
+  "redeemers": [
+    {
+      "token": "YOUR_REDEEMER_ACCOUNT_TOKEN",
+      "label": "Main",
+      "proxy": ""
+    }
+  ],
+  "webhook": "",
+  "forwardWebhook": "",
+  "forwardOnly": false,
+  "verifyBeforeRedeem": false,
+  "redeemDelayMs": 0,
+  "maxQueueSize": 50,
+  "filters": {
+    "allowedGuildIds": [],
+    "blockedGuildIds": [],
+    "allowedChannelIds": [],
+    "blockedChannelIds": [],
+    "allowedUserIds": [],
+    "blockedUserIds": [],
+    "ignoreDetectorMessages": true
+  },
+  "join": {
+    "maxPerAccount": 10,
+    "joinDelayMs": 8000,
+    "minMemberCount": 1000,
+    "autoVerify": true,
+    "onboardingPickAll": true,
+    "verifyDelayMs": 3000
+  },
+  "captcha": {
+    "provider": "harvester",
+    "apiKey": "",
+    "harvesterUrl": "http://127.0.0.1:5000",
+    "maxAttempts": 2
+  },
+  "presence": "invisible",
+  "clientBuildNumber": 681709
+}

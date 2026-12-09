@@ -1,0 +1,58 @@
+{
+  "name": "nitor",
+  "productName": "Nitor",
+  "version": "1.0.0",
+  "description": "Multi-account Discord gateway research toolkit with a desktop control panel, per-account proxies and captcha solving. Educational use only.",
+  "private": true,
+  "main": "./out/main/index.js",
+  "author": "Nitor Contributors",
+  "license": "MIT",
+  "keywords": [
+    "discord-gateway",
+    "electron",
+    "electron-app",
+    "react",
+    "typescript",
+    "desktop-app",
+    "windows",
+    "proxy",
+    "websocket",
+    "reverse-engineering",
+    "educational",
+    "open-source",
+    "research"
+  ],
+  "scripts": {
+    "icon": "node scripts/make-icon.mjs 512",
+    "dev": "electron-vite dev",
+    "preview": "electron-vite preview",
+    "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
+    "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
+    "typecheck": "pnpm typecheck:node && pnpm typecheck:web",
+    "build": "node scripts/make-icon.mjs 512 && electron-vite build",
+    "dist": "pnpm build && electron-builder --win",
+    "dist:portable": "pnpm build && electron-builder --win portable",
+    "start": "tsx src/engine/cli.ts",
+    "serve": "tsx src/engine/serve.ts"
+  },
+  "dependencies": {
+    "https-proxy-agent": "^9.1.0",
+    "undici": "^6.29.1",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@types/ws": "^8.5.13",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8",
+    "electron-vite": "^2.3.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "vite": "^5.4.11"
+  }
+}

@@ -1,0 +1,5 @@
+# Electron downloads its prebuilt binary from a postinstall script, and esbuild
+# installs its platform binary the same way. pnpm blocks both unless listed.
+allowBuilds:
+  electron: true
+  esbuild: true
