@@ -64,6 +64,25 @@ function buildHtml(sitekey: string, rqdata: string | null): string {
         });
         // window.chrome is a loose signal, but an undefined one is cheap to flag.
         if (!window.chrome) window.chrome = { runtime: {} };
+        // navigator.connection reports network type in real Chrome. hCaptcha
+        // reads it to tell a desktop profile from a "no connection info" bot.
+        if (!navigator.connection) {
+            Object.defineProperty(navigator, "connection", {
+                get: function () { return { effectiveType: "4g", rtt: 50, downlink: 10, saveData: false }; },
+                configurable: true,
+            });
+        }
+        // Permissions API: a bot that never implements it fails the Notification
+        // check that hCaptcha has been documented running.
+        if (navigator.permissions && navigator.permissions.query) {
+            var origQuery = navigator.permissions.query.bind(navigator.permissions);
+            navigator.permissions.query = function (p) {
+                if (p && p.name === "notifications") {
+                    return Promise.resolve({ state: Notification.permission === "denied" ? "denied" : "prompt", onchange: null });
+                }
+                return origQuery(p);
+            };
+        }
     } catch (err) {
         console.log("fingerprint shim error: " + String(err));
     }
@@ -143,15 +162,35 @@ function buildHtml(sitekey: string, rqdata: string | null): string {
             var opts = { async: true };
             if (RQDATA) opts.rqdata = RQDATA;
 
-            var run = hcaptcha.execute(wid, opts);
-            if (run && typeof run.then === "function") {
-                run.then(function (res) {
-                    var token = res && (res.response || res.token);
-                    if (token) console.log("NITOR:SOLVED:" + token);
-                }).catch(function (err) {
-                    console.log("NITOR:FAILED:" + String(err || "execute rejected"));
-                });
+            // Synthetic cursor path and scroll before execute. A session with
+            // zero mousemove history scores bot. Three jittery hops on a short
+            // delay look like a human moving to click.
+            function stepMouse(x, y) {
+                var ev = new MouseEvent("mousemove", { clientX: x, clientY: y, bubbles: true });
+                document.dispatchEvent(ev);
             }
+            var steps = [[80, 120], [180, 240], [260, 340]];
+            for (var i = 0; i < steps.length; i++) {
+                (function (p, delay) {
+                    setTimeout(function () { stepMouse(p[0] + Math.random() * 10, p[1] + Math.random() * 10); }, delay);
+                })(steps[i], 150 + i * 220);
+            }
+            try { window.scrollBy(0, 1); window.scrollBy(0, -1); } catch (_) {}
+
+            // 800-1600ms settle before execute: humans never fire a widget the
+            // instant it mounts. hCaptcha's risk engine weighs time-to-execute.
+            var settle = 800 + Math.floor(Math.random() * 800);
+            setTimeout(function () {
+                var run = hcaptcha.execute(wid, opts);
+                if (run && typeof run.then === "function") {
+                    run.then(function (res) {
+                        var token = res && (res.response || res.token);
+                        if (token) console.log("NITOR:SOLVED:" + token);
+                    }).catch(function (err) {
+                        console.log("NITOR:FAILED:" + String(err || "execute rejected"));
+                    });
+                }
+            }, settle);
         } catch (err) {
             console.log("NITOR:FAILED:" + String(err));
         }
@@ -257,21 +296,26 @@ async function runSolve(
         await ses.setProxy({ mode: "direct" });
     }
 
-    // Warm up the partition with a plain discord.com visit before the challenge
-    // page renders, so the __dcfduid / __sdcfduid cookies and any CF marker
-    // land in the jar. A brand-new partition arriving straight at the sitekey
-    // page reads as "no history", which depresses the invisible-mode pass rate.
-    // This runs before the protocol handler is registered, so it goes out
-    // directly on the proxy set above rather than through the handler.
-    const warmupTarget = "https://discord.com/app";
-    try {
-        const warm = await ses.fetch(warmupTarget, {
-            method: "GET",
-            headers: { "User-Agent": userAgent() },
-        });
-        log.info("Captcha", `Warm-up ${warmupTarget} -> ${warm.status} for ${account.label}`);
-    } catch (err) {
-        log.warn("Captcha", `Warm-up for ${account.label} failed: ${err instanceof Error ? err.message : String(err)}`);
+    // Warm up the partition with plain visits before the challenge page
+    // renders, so the __dcfduid / __sdcfduid cookies, any CF marker, and the
+    // hCaptcha first-party cookie jar land first. A brand-new partition
+    // arriving straight at the sitekey page reads as "no history", which
+    // depresses the invisible-mode pass rate. This runs before the protocol
+    // handler is registered, so each hop goes directly on the proxy set above.
+    const warmupTargets = [
+        "https://discord.com/app",
+        "https://hcaptcha.com/privacy",
+    ];
+    for (const target of warmupTargets) {
+        try {
+            const warm = await ses.fetch(target, {
+                method: "GET",
+                headers: { "User-Agent": userAgent() },
+            });
+            log.info("Captcha", `Warm-up ${target} -> ${warm.status} for ${account.label}`);
+        } catch (err) {
+            log.warn("Captcha", `Warm-up ${target} for ${account.label} failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
     }
 
     // Scoped to this session, so it never touches the app's own windows.

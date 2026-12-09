@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "fs";
 import { randomUUID } from "crypto";
 import { resolve } from "path";
 
-import { type CaptchaProvider, isCaptchaProvider } from "./captcha.js";
+import { type CaptchaProvider, isCaptchaProvider, isPaidFallbackProvider, type PaidFallbackProvider } from "./captcha.js";
 import * as log from "./logger.js";
 import { parseProxy } from "./proxy.js";
 
@@ -51,8 +51,16 @@ export interface JoinConfig {
 export interface CaptchaConfig {
     provider: CaptchaProvider;
     apiKey: string;
+    /** NopeCHA key, kept separate from apiKey so a NopeCHA key and a paid-API key can coexist for auto. */
+    nopechaKey: string;
     /** URL of a running CaptchaHarvester instance (e.g. http://127.0.0.1:5000). */
     harvesterUrl: string;
+    /**
+     * In auto mode only: if set and the matching credentials are present, auto
+     * falls through to this paid provider after the free layers fail. Never
+     * charges unless the user opts in by picking a value here.
+     */
+    paidFallback: PaidFallbackProvider;
     maxAttempts: number;
 }
 
@@ -121,7 +129,9 @@ export function defaultConfig(): NitorConfig {
         captcha: {
             provider: "auto",
             apiKey: "",
+            nopechaKey: "",
             harvesterUrl: "",
+            paidFallback: "",
             maxAttempts: 2,
         },
         presence: "invisible",
@@ -207,7 +217,9 @@ export function normalizeConfig(raw: unknown): NitorConfig {
         captcha: {
             provider: isCaptchaProvider(captcha.provider) ? captcha.provider : "auto",
             apiKey: typeof captcha.apiKey === "string" ? captcha.apiKey.trim() : "",
+            nopechaKey: typeof captcha.nopechaKey === "string" ? captcha.nopechaKey.trim() : "",
             harvesterUrl: typeof captcha.harvesterUrl === "string" ? captcha.harvesterUrl.trim() : "",
+            paidFallback: isPaidFallbackProvider(captcha.paidFallback) ? captcha.paidFallback : "",
             maxAttempts: toNumber(captcha.maxAttempts, 2, 1, 5),
         },
         presence: PRESENCES.includes(input.presence) ? input.presence : "invisible",

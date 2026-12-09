@@ -37,9 +37,11 @@
     "verifyDelayMs": 3000
   },
   "captcha": {
-    "provider": "harvester",
+    "provider": "auto",
     "apiKey": "",
+    "nopechaKey": "",
     "harvesterUrl": "http://127.0.0.1:5000",
+    "paidFallback": "",
     "maxAttempts": 2
   },
   "presence": "invisible",

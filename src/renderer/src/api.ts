@@ -108,12 +108,15 @@ export interface JoinHistoryRow {
     error?: string;
 }
 
-export type CaptchaProvider = "auto" | "nitor" | "harvester" | "capsolver" | "2captcha" | "anticaptcha" | "capmonster";
+export type CaptchaProvider = "auto" | "nitor" | "nopecha" | "harvester" | "capsolver" | "2captcha" | "anticaptcha" | "capmonster";
+export type PaidFallbackProvider = "" | "nopecha" | "capsolver" | "2captcha" | "anticaptcha" | "capmonster";
 
 export interface CaptchaConfig {
     provider: CaptchaProvider;
     apiKey: string;
+    nopechaKey: string;
     harvesterUrl: string;
+    paidFallback: PaidFallbackProvider;
     maxAttempts: number;
 }
 

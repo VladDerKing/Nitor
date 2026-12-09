@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { api, type AppPrefs, type CaptchaProvider, type NitorConfig, type Presence } from "../api";
+import { api, type AppPrefs, type CaptchaProvider, type NitorConfig, type PaidFallbackProvider, type Presence } from "../api";
 import { Field, Section, Toggle, useToast } from "../components";
 import { IconCopy, IconGitHub, IconStar } from "../icons";
 import { PROJECT } from "../meta";
@@ -13,13 +13,23 @@ const PRESENCES: { value: Presence; label: string; }[] = [
 ];
 
 const CAPTCHA_PROVIDERS: { value: CaptchaProvider; label: string; }[] = [
-    { value: "auto", label: "Auto — try built-in, fall back to harvester" },
+    { value: "auto", label: "Auto — chain built-in, NopeCHA, harvester, paid fallback" },
     { value: "nitor", label: "Built-in (no API key)" },
+    { value: "nopecha", label: "NopeCHA (free tier available)" },
     { value: "harvester", label: "CaptchaHarvester" },
     { value: "capsolver", label: "CapSolver" },
     { value: "2captcha", label: "2Captcha" },
     { value: "anticaptcha", label: "Anti-Captcha" },
     { value: "capmonster", label: "CapMonster" },
+];
+
+const PAID_FALLBACKS: { value: PaidFallbackProvider; label: string; }[] = [
+    { value: "", label: "None — never pay" },
+    { value: "nopecha", label: "NopeCHA (uses NopeCHA key)" },
+    { value: "capsolver", label: "CapSolver (uses API key)" },
+    { value: "2captcha", label: "2Captcha (uses API key)" },
+    { value: "anticaptcha", label: "Anti-Captcha (uses API key)" },
+    { value: "capmonster", label: "CapMonster (uses API key)" },
 ];
 
 const WEBHOOK_HOSTS = ["discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"];
@@ -224,12 +234,14 @@ export function Settings({
                         <Field
                             label="Solver"
                             hint={config.captcha.provider === "auto"
-                                ? "Tries the built-in invisible-mode solver first, then falls back to the harvester if its URL is set. No paid API is ever charged in this mode."
+                                ? "Chains the solvers: built-in window → NopeCHA → harvester → paid fallback. Each layer is used only if its credentials are set. Paid fallback is opt-in."
                                 : config.captcha.provider === "nitor"
                                     ? "Solves captchas in a browser window. May need manual clicks if hCaptcha shows a visual challenge."
-                                    : config.captcha.provider === "harvester"
-                                        ? "Fetches tokens from a running CaptchaHarvester instance. Free, but needs a browser window open somewhere."
-                                        : "2Captcha, Anti-Captcha and CapMonster take small top-ups. CapSolver needs a larger first deposit."}
+                                    : config.captcha.provider === "nopecha"
+                                        ? "Sends the challenge to NopeCHA's API. Free tier is limited; a paid key removes the ceiling."
+                                        : config.captcha.provider === "harvester"
+                                            ? "Fetches tokens from a running CaptchaHarvester instance. Free, but needs a browser window open somewhere."
+                                            : "2Captcha, Anti-Captcha and CapMonster take small top-ups. CapSolver needs a larger first deposit."}
                         >
                             <select
                                 className="select"
@@ -270,7 +282,25 @@ export function Settings({
                         </Field>
                     </div>
 
-                    {config.captcha.provider !== "auto" && config.captcha.provider !== "nitor" && config.captcha.provider !== "harvester" && (
+                    {(config.captcha.provider === "nopecha" || config.captcha.provider === "auto") && (
+                        <Field
+                            label="NopeCHA key"
+                            hint="Get a free key at nopecha.com. Free tier is rate-limited; a paid plan removes the ceiling. Used by the nopecha provider and by auto."
+                        >
+                            <input
+                                className="input input--mono"
+                                type="password"
+                                value={config.captcha.nopechaKey}
+                                placeholder="NopeCHA API key"
+                                spellCheck={false}
+                                autoComplete="off"
+                                onChange={event =>
+                                    onChange({ ...config, captcha: { ...config.captcha, nopechaKey: event.target.value } })}
+                            />
+                        </Field>
+                    )}
+
+                    {config.captcha.provider !== "auto" && config.captcha.provider !== "nitor" && config.captcha.provider !== "nopecha" && config.captcha.provider !== "harvester" && (
                         <Field
                             label="API key"
                             hint="Used on the Discover page when a detector hits Discord's hCaptcha while joining. Fresh accounts almost always do. Leave empty to skip captcha-blocked servers."
@@ -303,6 +333,49 @@ export function Settings({
                                     onChange({ ...config, captcha: { ...config.captcha, harvesterUrl: event.target.value } })}
                             />
                         </Field>
+                    )}
+
+                    {config.captcha.provider === "auto" && (
+                        <>
+                            <Field
+                                label="Paid fallback (optional)"
+                                hint="Auto normally never costs money. Pick a paid provider here and fill its key below to let auto fall through to it when the free layers all fail."
+                            >
+                                <select
+                                    className="select"
+                                    value={config.captcha.paidFallback}
+                                    onChange={event =>
+                                        onChange({
+                                            ...config,
+                                            captcha: { ...config.captcha, paidFallback: event.target.value as PaidFallbackProvider },
+                                        })}
+                                >
+                                    {PAID_FALLBACKS.map(option => (
+                                        <option key={option.value} value={option.value}>
+                                            {option.label}
+                                        </option>
+                                    ))}
+                                </select>
+                            </Field>
+
+                            {config.captcha.paidFallback !== "" && config.captcha.paidFallback !== "nopecha" && (
+                                <Field
+                                    label="Paid fallback API key"
+                                    hint="Used only when auto gives up on the free layers. Leave the NopeCHA key field filled if you also want NopeCHA in the chain."
+                                >
+                                    <input
+                                        className="input input--mono"
+                                        type="password"
+                                        value={config.captcha.apiKey}
+                                        placeholder="API key"
+                                        spellCheck={false}
+                                        autoComplete="off"
+                                        onChange={event =>
+                                            onChange({ ...config, captcha: { ...config.captcha, apiKey: event.target.value } })}
+                                    />
+                                </Field>
+                            )}
+                        </>
                     )}
                 </div>
             </Section>

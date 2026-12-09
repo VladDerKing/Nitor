@@ -469,7 +469,7 @@ export class GuildJoiner extends EventEmitter {
                 };
             }
 
-            if (this.captcha.provider !== "auto" && this.captcha.provider !== "nitor" && this.captcha.provider !== "harvester" && !this.captcha.apiKey) {
+            if (this.captcha.provider !== "auto" && this.captcha.provider !== "nitor" && this.captcha.provider !== "nopecha" && this.captcha.provider !== "harvester" && !this.captcha.apiKey) {
                 return {
                     ok: false,
                     error: "Captcha required but no solver API key is set",
@@ -491,13 +491,11 @@ export class GuildJoiner extends EventEmitter {
             log.info("Joiner", `${session.label} hit a captcha on ${guild.name}, solving (${solves}/${this.captcha.maxAttempts})`);
 
             const solved = await solveCaptcha(
-                this.captcha.provider,
-                this.captcha.apiKey,
+                this.captcha,
                 challenge,
                 () => this.aborted,
                 this.browserSolver,
                 session,
-                this.captcha.harvesterUrl,
             );
             if (!solved.ok) return { ok: false, error: solved.error, permanent: false, blocked: false };
 

@@ -144,7 +144,9 @@ anyone driving the headless CLI.
 | `forwardOnly` | `false` | Report and never claim — detection only |
 | `filters.*` | empty | Allow/block IDs for guilds, channels and users |
 | `join.*` | — | Discover behaviour: join cap, delays, member floor, verify keywords |
-| `captcha.provider` | `auto` | `auto` (built-in, then harvester), `nitor`, `harvester`, `capsolver`, `2captcha`, `anticaptcha`, `capmonster` |
+| `captcha.provider` | `auto` | `auto` (chains built-in, NopeCHA, harvester, paid fallback), `nitor`, `nopecha`, `harvester`, `capsolver`, `2captcha`, `anticaptcha`, `capmonster` |
+| `captcha.nopechaKey` | empty | NopeCHA key (free tier available). Used by the nopecha provider and by auto |
+| `captcha.paidFallback` | `""` | In auto mode only: fall through to this paid provider if the free layers fail. Blank means never pay |
 
 ---
 

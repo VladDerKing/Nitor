@@ -153,7 +153,7 @@ export class RedeemerPool {
                     };
                 }
 
-                if (this.captcha.provider !== "auto" && this.captcha.provider !== "nitor" && this.captcha.provider !== "harvester" && !this.captcha.apiKey) {
+                if (this.captcha.provider !== "auto" && this.captcha.provider !== "nitor" && this.captcha.provider !== "nopecha" && this.captcha.provider !== "harvester" && !this.captcha.apiKey) {
                     return {
                         success: false,
                         status: response.status,
@@ -177,13 +177,11 @@ export class RedeemerPool {
                 log.info("Redeemer", `${session.label} hit a captcha on ${code}, solving (${solves}/${this.captcha.maxAttempts})`);
 
                 const solved = await solveCaptcha(
-                    this.captcha.provider,
-                    this.captcha.apiKey,
+                    this.captcha,
                     challenge,
                     this.isAborted,
                     this.browserSolver,
                     session,
-                    this.captcha.harvesterUrl,
                 );
 
                 if (!solved.ok) {

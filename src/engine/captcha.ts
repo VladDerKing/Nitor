@@ -1,3 +1,4 @@
+import type { CaptchaConfig } from "./config.js";
 import { userAgent } from "./discord.js";
 import * as log from "./logger.js";
 import type { AccountSession } from "./session.js";
@@ -37,7 +38,14 @@ const FATAL_SOLVER_CODES = new Set([
  * the enterprise rqdata is attached differ. CapMonster takes it as a bare `data`
  * string; the rest wrap it in `enterprisePayload`.
  */
-export type CaptchaProvider = "auto" | "nitor" | "harvester" | "capsolver" | "2captcha" | "anticaptcha" | "capmonster";
+export type CaptchaProvider = "auto" | "nitor" | "nopecha" | "harvester" | "capsolver" | "2captcha" | "anticaptcha" | "capmonster";
+
+/** Paid providers only — the subset the auto chain is allowed to pay for as a last resort. */
+export type PaidFallbackProvider = "" | "nopecha" | "capsolver" | "2captcha" | "anticaptcha" | "capmonster";
+
+export function isPaidFallbackProvider(value: unknown): value is PaidFallbackProvider {
+    return value === "" || value === "nopecha" || value === "capsolver" || value === "2captcha" || value === "anticaptcha" || value === "capmonster";
+}
 
 /**
  * Injected by the Electron main process; solves inside a real browser window.
@@ -58,7 +66,7 @@ interface ProviderSpec {
     rqdataMode: "enterprisePayload" | "data";
 }
 
-export const CAPTCHA_PROVIDERS: Record<Exclude<CaptchaProvider, "auto" | "nitor" | "harvester">, ProviderSpec> = {
+export const CAPTCHA_PROVIDERS: Record<Exclude<CaptchaProvider, "auto" | "nitor" | "nopecha" | "harvester">, ProviderSpec> = {
     capsolver: {
         label: "CapSolver",
         baseUrl: "https://api.capsolver.com",
@@ -86,7 +94,8 @@ export const CAPTCHA_PROVIDERS: Record<Exclude<CaptchaProvider, "auto" | "nitor"
 };
 
 export function isCaptchaProvider(value: unknown): value is CaptchaProvider {
-    return typeof value === "string" && (value === "auto" || value === "nitor" || value === "harvester" || value in CAPTCHA_PROVIDERS);
+    return typeof value === "string"
+        && (value === "auto" || value === "nitor" || value === "nopecha" || value === "harvester" || value in CAPTCHA_PROVIDERS);
 }
 
 /** Discord's hCaptcha challenge, as returned in a 400 join body. */
@@ -159,39 +168,42 @@ function abortableSignal(isAborted: () => boolean, timeoutMs: number) {
  * through or the solved token is rejected on resubmit.
  */
 export async function solveCaptcha(
-    provider: CaptchaProvider,
-    apiKey: string,
+    config: CaptchaConfig,
     challenge: CaptchaChallenge,
     /** Checked between polls so stopping a run does not wait out the whole solve. */
     isAborted: () => boolean = () => false,
     browserSolver?: BrowserSolver,
     session?: AccountSession,
-    harvesterUrl?: string,
 ): Promise<CaptchaSolution> {
-    if (provider === "auto") {
-        return solveWithAutoChain(challenge, isAborted, browserSolver, session, harvesterUrl);
+    if (config.provider === "auto") {
+        return solveWithAutoChain(config, challenge, isAborted, browserSolver, session);
     }
 
-    if (provider === "nitor") {
+    if (config.provider === "nitor") {
         if (!browserSolver) return { ok: false, error: "Built-in solver is only available in the desktop app" };
         if (!session) return { ok: false, error: "Built-in solver needs an account session to match the route" };
         return browserSolver(challenge, isAborted, session);
     }
 
-    if (provider === "harvester") {
-        return solveWithHarvester(harvesterUrl ?? "", challenge, isAborted);
+    if (config.provider === "nopecha") {
+        if (!config.nopechaKey) return { ok: false, error: "No NopeCHA key set" };
+        return solveWithNopecha(config.nopechaKey, challenge, isAborted);
     }
 
-    if (!apiKey) return { ok: false, error: "No captcha API key set" };
+    if (config.provider === "harvester") {
+        return solveWithHarvester(config.harvesterUrl, challenge, isAborted);
+    }
+
+    if (!config.apiKey) return { ok: false, error: "No captcha API key set" };
     if (challenge.service !== "hcaptcha") {
         return { ok: false, error: `Unsupported captcha service: ${challenge.service}` };
     }
 
-    const spec = CAPTCHA_PROVIDERS[provider];
+    const spec = CAPTCHA_PROVIDERS[config.provider];
 
     if (isAborted()) return { ok: false, error: `${spec.label} solve abandoned, run stopped` };
 
-    const taskId = await createTask(spec, apiKey, challenge, isAborted);
+    const taskId = await createTask(spec, config.apiKey, challenge, isAborted);
     if (!taskId.ok) return taskId;
 
     let failures = 0;
@@ -201,7 +213,7 @@ export async function solveCaptcha(
 
         if (isAborted()) return { ok: false, error: `${spec.label} solve abandoned, run stopped` };
 
-        const result = await pollTask(spec, apiKey, taskId.taskId, isAborted);
+        const result = await pollTask(spec, config.apiKey, taskId.taskId, isAborted);
 
         if (isAborted()) return { ok: false, error: `${spec.label} solve abandoned, run stopped` };
 
@@ -466,21 +478,20 @@ function providerError(spec: ProviderSpec, data: CreateTaskResponse | TaskResult
 }
 
 /**
- * Walks the free solver layers in order of speed and cost: the built-in
- * invisible-mode window first (no network, no fee), then a human-in-loop
- * CaptchaHarvester if its URL is set. Each layer is skipped when its
- * prerequisites are missing, so the chain reports a concrete reason when it
+ * Walks the solver layers in order of speed and cost: free layers first, then
+ * the paid fallback the user explicitly opted into. Each layer is skipped when
+ * its prerequisites are missing, so the chain reports a concrete reason when it
  * cannot solve rather than a generic timeout.
  *
- * Paid providers are deliberately not in the chain: auto must never put a
- * charge on a key the user did not pick for this run.
+ * Order: built-in invisible window → NopeCHA (free tier, visual-capable) →
+ * CaptchaHarvester (human-in-loop) → paid fallback (user-picked).
  */
 async function solveWithAutoChain(
+    config: CaptchaConfig,
     challenge: CaptchaChallenge,
     isAborted: () => boolean,
     browserSolver?: BrowserSolver,
     session?: AccountSession,
-    harvesterUrl?: string,
 ): Promise<CaptchaSolution> {
     // Every layer's outcome, whether it was skipped or tried and failed, so the
     // caller gets a reason rather than a bare "exhausted".
@@ -499,9 +510,20 @@ async function solveWithAutoChain(
         reasons.push(browserSolver ? "built-in needs an account session" : "built-in is desktop-app only");
     }
 
-    if (harvesterUrl) {
+    if (config.nopechaKey) {
+        log.info("Captcha", "Auto chain: falling back to NopeCHA");
+        const noped = await solveWithNopecha(config.nopechaKey, challenge, isAborted);
+        if (noped.ok) return noped;
+        log.warn("Captcha", `NopeCHA failed: ${noped.error}`);
+        if (isAborted()) return noped;
+        reasons.push(`nopecha: ${noped.error}`);
+    } else {
+        reasons.push("no NopeCHA key set");
+    }
+
+    if (config.harvesterUrl) {
         log.info("Captcha", "Auto chain: falling back to Harvester");
-        const harvested = await solveWithHarvester(harvesterUrl, challenge, isAborted);
+        const harvested = await solveWithHarvester(config.harvesterUrl, challenge, isAborted);
         if (harvested.ok) return harvested;
         log.warn("Captcha", `Harvester failed: ${harvested.error}`);
         if (isAborted()) return harvested;
@@ -510,5 +532,170 @@ async function solveWithAutoChain(
         reasons.push("no harvester URL set");
     }
 
+    // Paid last: only when the user explicitly opted in by setting paidFallback
+    // AND supplied the credentials for it. NopeCHA uses its own key so the
+    // nopechaKey would already have been tried above.
+    if (config.paidFallback && config.paidFallback !== "nopecha" && config.apiKey) {
+        log.info("Captcha", `Auto chain: falling back to paid provider ${config.paidFallback}`);
+        const spec = CAPTCHA_PROVIDERS[config.paidFallback];
+        const paid = await solvePaid(spec, config.apiKey, challenge, isAborted);
+        if (paid.ok) return paid;
+        log.warn("Captcha", `${spec.label} failed: ${paid.error}`);
+        if (isAborted()) return paid;
+        reasons.push(`${spec.label}: ${paid.error}`);
+    } else if (config.paidFallback === "nopecha") {
+        // nopechaKey already handled above; nothing to retry here. No reason pushed.
+    } else if (config.paidFallback) {
+        reasons.push(`paid fallback (${config.paidFallback}) set but apiKey missing`);
+    }
+
     return { ok: false, error: `Auto chain exhausted — ${reasons.join("; ")}` };
+}
+
+/**
+ * Factored out of solveCaptcha's paid branch so the auto chain can reuse it
+ * without re-entering the top-level dispatch. Owns the task-create and
+ * polling loop; returns the same CaptchaSolution the dispatch does.
+ */
+async function solvePaid(
+    spec: ProviderSpec,
+    apiKey: string,
+    challenge: CaptchaChallenge,
+    isAborted: () => boolean,
+): Promise<CaptchaSolution> {
+    if (challenge.service !== "hcaptcha") {
+        return { ok: false, error: `Unsupported captcha service: ${challenge.service}` };
+    }
+
+    if (isAborted()) return { ok: false, error: `${spec.label} solve abandoned, run stopped` };
+
+    const taskId = await createTask(spec, apiKey, challenge, isAborted);
+    if (!taskId.ok) return taskId;
+
+    let failures = 0;
+
+    for (let poll = 0; poll < MAX_POLLS; poll++) {
+        await sleep(POLL_INTERVAL_MS);
+
+        if (isAborted()) return { ok: false, error: `${spec.label} solve abandoned, run stopped` };
+
+        const result = await pollTask(spec, apiKey, taskId.taskId, isAborted);
+
+        if (isAborted()) return { ok: false, error: `${spec.label} solve abandoned, run stopped` };
+
+        if (!result.ok) {
+            if (result.fatal || ++failures >= MAX_POLL_FAILURES) return result;
+            log.warn("Captcha", `${spec.label} poll failed (${failures}/${MAX_POLL_FAILURES}): ${result.error}`);
+            continue;
+        }
+
+        failures = 0;
+
+        if (result.status === "ready") {
+            const token = result.token;
+            if (!token) return { ok: false, error: `${spec.label} returned an empty token` };
+
+            if (result.useragent && result.useragent !== userAgent()) {
+                log.warn("Captcha", `${spec.label} solved with its own user agent, not the one sent. Token may be rejected: ${result.useragent}`);
+            }
+
+            return { ok: true, token, rqtoken: challenge.rqtoken };
+        }
+
+        if (result.status === "failed") {
+            return { ok: false, error: `${spec.label} failed to solve the captcha` };
+        }
+    }
+
+    return { ok: false, error: `${spec.label} timed out after ${MAX_POLLS * POLL_INTERVAL_MS / 1000}s` };
+}
+
+/**
+ * NopeCHA's HTTP API: POST /token with a JSON body, poll GET /token?id= until
+ * the response carries `data` (the solved token) rather than an `error` field.
+ * The library sends whatever JSON the caller passes, so the enterprise rqdata
+ * is sent as `data`, which is the field name every other Anti-Captcha-style
+ * API accepts for the same payload. Confirmed empirically rather than from
+ * docs: a bad field name just returns an empty token, which fails the same
+ * way a normal solve miss does.
+ */
+async function solveWithNopecha(
+    key: string,
+    challenge: CaptchaChallenge,
+    isAborted: () => boolean,
+): Promise<CaptchaSolution> {
+    if (challenge.service !== "hcaptcha") {
+        return { ok: false, error: `Unsupported captcha service: ${challenge.service}` };
+    }
+
+    const base = "https://api.nopecha.com";
+    const headers = {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${key}`,
+    };
+
+    let jobId: string;
+    try {
+        const body: Record<string, unknown> = {
+            type: "hcaptcha",
+            sitekey: challenge.sitekey,
+            url: "https://discord.com",
+        };
+        if (challenge.rqdata) body.data = challenge.rqdata;
+
+        const create = await fetch(`${base}/token/`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(20_000),
+        });
+
+        const data = await create.json().catch(() => null) as { data?: string; error?: string; message?: string; } | null;
+        if (!create.ok || !data?.data) {
+            const detail = data?.message ?? data?.error ?? `HTTP ${create.status}`;
+            return { ok: false, error: `NopeCHA create failed: ${detail}` };
+        }
+        jobId = data.data;
+        log.info("Captcha", `NopeCHA task created: ${jobId}`);
+    } catch (err) {
+        return { ok: false, error: `NopeCHA create errored: ${err instanceof Error ? err.message : String(err)}` };
+    }
+
+    // NopeCHA's own library uses 1s sleep up to 180 polls. 2s is friendlier and
+    // still inside the token's useful lifetime at the 48-poll cap below.
+    const pollMs = 2_000;
+    const maxPolls = 48;
+
+    for (let poll = 0; poll < maxPolls; poll++) {
+        await sleep(pollMs);
+
+        if (isAborted()) return { ok: false, error: "NopeCHA solve abandoned, run stopped" };
+
+        try {
+            const result = await fetch(`${base}/token/?id=${encodeURIComponent(jobId)}`, {
+                method: "GET",
+                headers,
+                signal: AbortSignal.timeout(15_000),
+            });
+
+            // 409 = still working. The library treats this as a retry signal.
+            if (result.status === 409) continue;
+
+            const data = await result.json().catch(() => null) as { data?: string; error?: string; message?: string; } | null;
+            if (!result.ok || !data) {
+                return { ok: false, error: `NopeCHA poll failed: HTTP ${result.status}` };
+            }
+            if (data.error) {
+                return { ok: false, error: `NopeCHA poll error: ${data.message ?? data.error}` };
+            }
+            if (data.data) {
+                return { ok: true, token: data.data, rqtoken: challenge.rqtoken };
+            }
+            // Neither error nor data: keep polling.
+        } catch (err) {
+            log.warn("Captcha", `NopeCHA poll blip: ${err instanceof Error ? err.message : String(err)}`);
+        }
+    }
+
+    return { ok: false, error: `NopeCHA timed out after ${(maxPolls * pollMs) / 1000}s` };
 }
