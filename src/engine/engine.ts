@@ -1,5 +1,6 @@
 import { EventEmitter } from "events";
 
+import type { BrowserSolver } from "./captcha.js";
 import type { NitorConfig } from "./config.js";
 import { DiscordGateway, type GatewayState } from "./gateway.js";
 import * as log from "./logger.js";
@@ -80,9 +81,12 @@ export class GiftEngine extends EventEmitter {
     private stats = { detected: 0, claimed: 0, failed: 0, skipped: 0 };
     private startedAt: number | null = null;
 
-    constructor(config: NitorConfig) {
+    private browserSolver?: BrowserSolver;
+
+    constructor(config: NitorConfig, browserSolver?: BrowserSolver) {
         super();
         this.config = config;
+        this.browserSolver = browserSolver;
 
         const detectors = createSessions(config.detectors, config.clientBuildNumber);
         const redeemers = createSessions(config.redeemers, config.clientBuildNumber);
@@ -95,7 +99,7 @@ export class GiftEngine extends EventEmitter {
 
         this.detectorSessions = detectors.sessions;
         this.redeemerSessions = redeemers.sessions;
-        this.pool = new RedeemerPool(this.redeemerSessions);
+        this.pool = new RedeemerPool(this.redeemerSessions, config.captcha, this.browserSolver);
     }
 
     /** Gift lookups need an authenticated user; the first redeemer stands in. */
@@ -137,7 +141,7 @@ export class GiftEngine extends EventEmitter {
 
         this.config.redeemers = configs;
         this.redeemerSessions = built.sessions;
-        this.pool = new RedeemerPool(built.sessions);
+        this.pool = new RedeemerPool(built.sessions, this.config.captcha, this.browserSolver);
 
         for (const session of old) void session.destroy();
         if (this.running) {

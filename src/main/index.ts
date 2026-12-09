@@ -186,7 +186,7 @@ function startEngine(): string[] {
     const errors = validateForStart(config);
     if (errors.length > 0) return errors;
 
-    engine = new GiftEngine(config);
+    engine = new GiftEngine(config, solveCaptchaInBrowser);
     wireEngine(engine);
     engine.start();
 
