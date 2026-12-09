@@ -613,11 +613,16 @@ async function solvePaid(
 /**
  * NopeCHA's HTTP API: POST /token with a JSON body, poll GET /token?id= until
  * the response carries `data` (the solved token) rather than an `error` field.
- * The library sends whatever JSON the caller passes, so the enterprise rqdata
- * is sent as `data`, which is the field name every other Anti-Captcha-style
- * API accepts for the same payload. Confirmed empirically rather than from
- * docs: a bad field name just returns an empty token, which fails the same
- * way a normal solve miss does.
+ * The library sends whatever JSON the caller passes; rqdata is sent as `data`
+ * on the guess that NopeCHA follows the same field name the Anti-Captcha-style
+ * APIs use. This is unverified — NopeCHA's public docs 404 and the npm library
+ * names no hCaptcha-specific keys. If the name is wrong the solve just returns
+ * an empty/invalid token and fails like any other miss.
+ *
+ * Caveat for Discord specifically: hCaptcha binds the token to the UA that
+ * solved it, and NopeCHA solves on its own infrastructure with no UA control,
+ * so a token that comes back here may still be rejected on resubmit. The
+ * built-in window solver is the one that keeps the UA and route aligned.
  */
 async function solveWithNopecha(
     key: string,

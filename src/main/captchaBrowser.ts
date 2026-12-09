@@ -162,24 +162,16 @@ function buildHtml(sitekey: string, rqdata: string | null): string {
             var opts = { async: true };
             if (RQDATA) opts.rqdata = RQDATA;
 
-            // Synthetic cursor path and scroll before execute. A session with
-            // zero mousemove history scores bot. Three jittery hops on a short
-            // delay look like a human moving to click.
-            function stepMouse(x, y) {
-                var ev = new MouseEvent("mousemove", { clientX: x, clientY: y, bubbles: true });
-                document.dispatchEvent(ev);
-            }
-            var steps = [[80, 120], [180, 240], [260, 340]];
-            for (var i = 0; i < steps.length; i++) {
-                (function (p, delay) {
-                    setTimeout(function () { stepMouse(p[0] + Math.random() * 10, p[1] + Math.random() * 10); }, delay);
-                })(steps[i], 150 + i * 220);
-            }
-            try { window.scrollBy(0, 1); window.scrollBy(0, -1); } catch (_) {}
-
-            // 800-1600ms settle before execute: humans never fire a widget the
-            // instant it mounts. hCaptcha's risk engine weighs time-to-execute.
-            var settle = 800 + Math.floor(Math.random() * 800);
+            // Short settle before execute. A widget fired the instant it mounts
+            // is a weak bot signal, so a small random delay is cheap insurance.
+            // Kept to 300-700ms: the claim path is latency-sensitive, and the
+            // invisible pass is the common case, so a long delay would tax every
+            // solve to hedge the rare visual one.
+            //
+            // No synthetic mousemove here: dispatched MouseEvents carry
+            // isTrusted:false, which hCaptcha's behavioural collector discards,
+            // so it would cost code without moving the score.
+            var settle = 300 + Math.floor(Math.random() * 400);
             setTimeout(function () {
                 var run = hcaptcha.execute(wid, opts);
                 if (run && typeof run.then === "function") {
