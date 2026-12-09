@@ -119,7 +119,7 @@ export function defaultConfig(): NitorConfig {
             verifyKeywords: [...DEFAULT_VERIFY_KEYWORDS],
         },
         captcha: {
-            provider: "nitor",
+            provider: "auto",
             apiKey: "",
             harvesterUrl: "",
             maxAttempts: 2,
@@ -205,7 +205,7 @@ export function normalizeConfig(raw: unknown): NitorConfig {
             verifyKeywords: keywords.length > 0 ? keywords : [...DEFAULT_VERIFY_KEYWORDS],
         },
         captcha: {
-            provider: isCaptchaProvider(captcha.provider) ? captcha.provider : "nitor",
+            provider: isCaptchaProvider(captcha.provider) ? captcha.provider : "auto",
             apiKey: typeof captcha.apiKey === "string" ? captcha.apiKey.trim() : "",
             harvesterUrl: typeof captcha.harvesterUrl === "string" ? captcha.harvesterUrl.trim() : "",
             maxAttempts: toNumber(captcha.maxAttempts, 2, 1, 5),

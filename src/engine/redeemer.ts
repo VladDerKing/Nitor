@@ -16,16 +16,23 @@ export class RedeemerPool {
     private sessions: AccountSession[];
     private captcha: CaptchaConfig;
     private browserSolver?: BrowserSolver;
+    private isAborted: () => boolean;
     private index = 0;
 
     constructor(
         sessions: AccountSession[],
         captcha: CaptchaConfig,
         browserSolver?: BrowserSolver,
+        /**
+         * Lets a stopped run cut a captcha solve short. Without it, pressing
+         * Stop still waits out the solver window's full timeout.
+         */
+        isAborted: () => boolean = () => false,
     ) {
         this.sessions = sessions;
         this.captcha = captcha;
         this.browserSolver = browserSolver;
+        this.isAborted = isAborted;
     }
 
     /**
@@ -173,7 +180,7 @@ export class RedeemerPool {
                     this.captcha.provider,
                     this.captcha.apiKey,
                     challenge,
-                    () => false,
+                    this.isAborted,
                     this.browserSolver,
                     session,
                     this.captcha.harvesterUrl,

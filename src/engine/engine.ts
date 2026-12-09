@@ -99,7 +99,12 @@ export class GiftEngine extends EventEmitter {
 
         this.detectorSessions = detectors.sessions;
         this.redeemerSessions = redeemers.sessions;
-        this.pool = new RedeemerPool(this.redeemerSessions, config.captcha, this.browserSolver);
+        this.pool = new RedeemerPool(
+            this.redeemerSessions,
+            config.captcha,
+            this.browserSolver,
+            () => !this.running,
+        );
     }
 
     /** Gift lookups need an authenticated user; the first redeemer stands in. */
@@ -141,7 +146,12 @@ export class GiftEngine extends EventEmitter {
 
         this.config.redeemers = configs;
         this.redeemerSessions = built.sessions;
-        this.pool = new RedeemerPool(built.sessions, this.config.captcha, this.browserSolver);
+        this.pool = new RedeemerPool(
+            built.sessions,
+            this.config.captcha,
+            this.browserSolver,
+            () => !this.running,
+        );
 
         for (const session of old) void session.destroy();
         if (this.running) {

@@ -144,7 +144,7 @@ anyone driving the headless CLI.
 | `forwardOnly` | `false` | Report and never claim — detection only |
 | `filters.*` | empty | Allow/block IDs for guilds, channels and users |
 | `join.*` | — | Discover behaviour: join cap, delays, member floor, verify keywords |
-| `captcha.provider` | `nitor` | `nitor`, `capsolver`, `2captcha`, `anticaptcha`, `capmonster` |
+| `captcha.provider` | `auto` | `auto` (built-in, then harvester), `nitor`, `harvester`, `capsolver`, `2captcha`, `anticaptcha`, `capmonster` |
 
 ---
 

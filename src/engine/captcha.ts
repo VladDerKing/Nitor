@@ -169,7 +169,7 @@ export async function solveCaptcha(
     harvesterUrl?: string,
 ): Promise<CaptchaSolution> {
     if (provider === "auto") {
-        return solveWithAutoChain(apiKey, challenge, isAborted, browserSolver, session, harvesterUrl);
+        return solveWithAutoChain(challenge, isAborted, browserSolver, session, harvesterUrl);
     }
 
     if (provider === "nitor") {
@@ -471,25 +471,32 @@ function providerError(spec: ProviderSpec, data: CreateTaskResponse | TaskResult
  * CaptchaHarvester if its URL is set. Each layer is skipped when its
  * prerequisites are missing, so the chain reports a concrete reason when it
  * cannot solve rather than a generic timeout.
+ *
+ * Paid providers are deliberately not in the chain: auto must never put a
+ * charge on a key the user did not pick for this run.
  */
 async function solveWithAutoChain(
-    apiKey: string,
     challenge: CaptchaChallenge,
     isAborted: () => boolean,
     browserSolver?: BrowserSolver,
     session?: AccountSession,
     harvesterUrl?: string,
 ): Promise<CaptchaSolution> {
-    const skipped: string[] = [];
+    // Every layer's outcome, whether it was skipped or tried and failed, so the
+    // caller gets a reason rather than a bare "exhausted".
+    const reasons: string[] = [];
 
     if (browserSolver && session) {
         log.info("Captcha", "Auto chain: trying built-in invisible solver");
         const built = await browserSolver(challenge, isAborted, session);
         if (built.ok) return built;
         log.warn("Captcha", `Built-in solver failed: ${built.error}, falling through`);
+        // A stopped run is not a solver failure, so it short-circuits rather
+        // than paying for the next layer.
         if (isAborted()) return built;
+        reasons.push(`built-in: ${built.error}`);
     } else {
-        skipped.push(browserSolver ? "nitor needs an account session" : "nitor is desktop-app only");
+        reasons.push(browserSolver ? "built-in needs an account session" : "built-in is desktop-app only");
     }
 
     if (harvesterUrl) {
@@ -498,18 +505,10 @@ async function solveWithAutoChain(
         if (harvested.ok) return harvested;
         log.warn("Captcha", `Harvester failed: ${harvested.error}`);
         if (isAborted()) return harvested;
+        reasons.push(`harvester: ${harvested.error}`);
     } else {
-        skipped.push("no harvester URL set");
+        reasons.push("no harvester URL set");
     }
 
-    // Paid APIs are opt-in; auto never silently charges a key. If apiKey is
-    // present the user picked a paid provider explicitly, not "auto".
-    void apiKey;
-
-    return {
-        ok: false,
-        error: skipped.length > 0
-            ? `Auto chain exhausted (${skipped.join("; ")})`
-            : "Auto chain exhausted",
-    };
+    return { ok: false, error: `Auto chain exhausted — ${reasons.join("; ")}` };
 }

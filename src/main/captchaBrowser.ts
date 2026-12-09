@@ -9,6 +9,13 @@ import { startProxyRelay, type ProxyRelay } from "./proxyRelay.js";
 const SOLVE_TIMEOUT_MS = 120_000;
 
 /**
+ * How long a solve will sit behind another one before giving up. Solves are
+ * serialised, so without a ceiling a burst of codes queues up behind a visual
+ * challenge and opens windows for codes that expired minutes earlier.
+ */
+const MAX_QUEUE_WAIT_MS = 45_000;
+
+/**
  * One reused partition per account, not one per solve and not one shared by
  * all of them. hCaptcha scores a profile partly on its history, so a jar that
  * survives between joins passes more often than a blank profile each time; but
@@ -19,8 +26,13 @@ function partitionFor(account: AccountSession) {
     return `persist:nitor-captcha-${account.id}`;
 }
 
-/** The handler is registered per solve, so two at once would fight over it. */
-let solving = false;
+/**
+ * Solves run strictly one at a time. The protocol handler and the header
+ * injector are registered per solve on a session two solves can share, so
+ * overlapping runs would fight over them. Turning the second one away dropped
+ * claims whenever two codes landed together, so they queue instead.
+ */
+let solveChain: Promise<unknown> = Promise.resolve();
 
 function buildHtml(sitekey: string, rqdata: string | null): string {
     const sitekeyJson = JSON.stringify(sitekey);
@@ -37,7 +49,9 @@ function buildHtml(sitekey: string, rqdata: string | null): string {
     // other overrides line the invisible-window profile up with a plain
     // Chrome-on-Windows session.
     try {
-        Object.defineProperty(navigator, "webdriver", { get: function () { return undefined; }, configurable: true });
+        // false, not undefined: real Chrome reports false here, so returning
+        // undefined would invent a fingerprint no browser produces.
+        Object.defineProperty(navigator, "webdriver", { get: function () { return false; }, configurable: true });
         Object.defineProperty(navigator, "languages", { get: function () { return ["en-US", "en"]; }, configurable: true });
         Object.defineProperty(navigator, "platform", { get: function () { return "Win32"; }, configurable: true });
         Object.defineProperty(navigator, "hardwareConcurrency", { get: function () { return 8; }, configurable: true });
@@ -157,17 +171,45 @@ function buildHtml(sitekey: string, rqdata: string | null): string {
  * interaction when the profile looks clean enough, and the window is only shown
  * if hCaptcha decides to put up a visual challenge.
  */
-export async function solveCaptchaInBrowser(
+export function solveCaptchaInBrowser(
     challenge: CaptchaChallenge,
     isAborted: () => boolean,
     account: AccountSession,
+): Promise<CaptchaSolution> {
+    const queuedAt = Date.now();
+    const run = solveChain.then(() => runSolve(challenge, isAborted, account, queuedAt));
+
+    // The chain is swallowed separately: a rejection left on it would be
+    // inherited by every solve queued after this one.
+    solveChain = run.catch(() => undefined);
+
+    return run;
+}
+
+async function runSolve(
+    challenge: CaptchaChallenge,
+    isAborted: () => boolean,
+    account: AccountSession,
+    queuedAt: number,
 ): Promise<CaptchaSolution> {
     if (challenge.service !== "hcaptcha") {
         return { ok: false, error: `Unsupported captcha service: ${challenge.service}` };
     }
 
-    if (solving) return { ok: false, error: "Another captcha is already being solved" };
-    solving = true;
+    // A solve that waited its turn while the run was stopped should not open a
+    // window just to be torn down.
+    if (isAborted()) return { ok: false, error: "Captcha solve abandoned, run stopped" };
+
+    // One visual challenge ahead in the queue can burn SOLVE_TIMEOUT_MS, and a
+    // gift code is dead long before that. Give up rather than open a window for
+    // a code nobody can still claim.
+    const waited = Date.now() - queuedAt;
+    if (waited > MAX_QUEUE_WAIT_MS) {
+        return {
+            ok: false,
+            error: `Waited ${Math.round(waited / 1000)}s behind another captcha, past the ${MAX_QUEUE_WAIT_MS / 1000}s limit`,
+        };
+    }
 
     const partition = partitionFor(account);
     const ses = session.fromPartition(partition);
@@ -200,7 +242,9 @@ export async function solveCaptchaInBrowser(
             await ses.setProxy({ proxyRules: `http://127.0.0.1:${relay.port}` });
             log.info("Captcha", `Solver window routed through ${account.proxy.label} for ${account.label}`);
         } catch (err) {
-            solving = false;
+            // The injector is already armed at this point, so bailing out here
+            // has to clear it too or it outlives the solve.
+            ses.webRequest.onBeforeSendHeaders(null);
             await relay?.close();
             return {
                 ok: false,
@@ -214,16 +258,15 @@ export async function solveCaptchaInBrowser(
     }
 
     // Warm up the partition with a plain discord.com visit before the challenge
-    // page renders. The handler is already in place, so this hop goes through
-    // the account's proxy and lands the __dcfduid / __sdcfduid cookies and any
-    // CF marker in the jar. A brand-new partition arriving straight at the
-    // sitekey page reads as "no history", which depresses invisible-mode pass
-    // rate; a short warm-up fixes most of that gap without being slow.
+    // page renders, so the __dcfduid / __sdcfduid cookies and any CF marker
+    // land in the jar. A brand-new partition arriving straight at the sitekey
+    // page reads as "no history", which depresses the invisible-mode pass rate.
+    // This runs before the protocol handler is registered, so it goes out
+    // directly on the proxy set above rather than through the handler.
     const warmupTarget = "https://discord.com/app";
     try {
         const warm = await ses.fetch(warmupTarget, {
             method: "GET",
-            bypassCustomProtocolHandlers: true,
             headers: { "User-Agent": userAgent() },
         });
         log.info("Captcha", `Warm-up ${warmupTarget} -> ${warm.status} for ${account.label}`);
@@ -267,8 +310,8 @@ export async function solveCaptchaInBrowser(
             clearInterval(abortWatch);
             clearTimeout(timer);
             ses.protocol.unhandle("https");
+            ses.webRequest.onBeforeSendHeaders(null);
             void relay?.close();
-            solving = false;
 
             if (win && !win.isDestroyed()) win.close();
             resolve(result);
