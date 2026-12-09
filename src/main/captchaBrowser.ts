@@ -34,6 +34,16 @@ function partitionFor(account: AccountSession) {
  */
 let solveChain: Promise<unknown> = Promise.resolve();
 
+/**
+ * Consecutive solve failures per account. A partition that fails repeatedly has
+ * almost certainly been flagged by hCaptcha, and a solver does not clean a
+ * flagged session. At FLAG_RESET_THRESHOLD, the partition's storage is cleared
+ * before the next solve so the account starts with a fresh cookie jar and risk
+ * score. Reset to zero on any successful solve.
+ */
+const flagStreak = new Map<string, number>();
+const FLAG_RESET_THRESHOLD = 3;
+
 function buildHtml(sitekey: string, rqdata: string | null): string {
     const sitekeyJson = JSON.stringify(sitekey);
     const rqdataJson = JSON.stringify(rqdata);
@@ -246,6 +256,20 @@ async function runSolve(
     const ses = session.fromPartition(partition);
     const html = buildHtml(challenge.sitekey, challenge.rqdata);
 
+    // Burnt partitions don't un-burn. If this account's last few solves all
+    // failed, reset the jar before this attempt instead of letting the flagged
+    // state carry forward forever. A solver does not clean a flagged session.
+    const streak = flagStreak.get(account.id) ?? 0;
+    if (streak >= FLAG_RESET_THRESHOLD) {
+        try {
+            await ses.clearStorageData();
+            log.info("Captcha", `Partition reset for ${account.label} after ${streak} consecutive solve failures`);
+            flagStreak.set(account.id, 0);
+        } catch (err) {
+            log.warn("Captcha", `Partition reset for ${account.label} failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+    }
+
     ses.setUserAgent(userAgent());
 
     // hCaptcha scores the request headers as part of its risk check. Injecting
@@ -348,6 +372,14 @@ async function runSolve(
             ses.protocol.unhandle("https");
             ses.webRequest.onBeforeSendHeaders(null);
             void relay?.close();
+
+            // Flag-streak bookkeeping. A user-initiated stop is not a flag, so
+            // it leaves the streak alone; any other outcome counts.
+            if (result.ok) {
+                flagStreak.delete(account.id);
+            } else if (!/abandoned, run stopped/.test(result.error)) {
+                flagStreak.set(account.id, (flagStreak.get(account.id) ?? 0) + 1);
+            }
 
             if (win && !win.isDestroyed()) win.close();
             resolve(result);

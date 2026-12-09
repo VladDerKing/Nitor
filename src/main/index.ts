@@ -527,6 +527,11 @@ function registerIpc() {
     });
 }
 
+// Remove Chromium's AutomationControlled fingerprint. Blink exposes it below
+// the JS layer we can shim, and hCaptcha reads it as part of its risk score.
+// Must be set before whenReady, or the runtime has already read the flag set.
+app.commandLine.appendSwitch("disable-blink-features", "AutomationControlled");
+
 if (!app.requestSingleInstanceLock()) {
     app.quit();
 } else {
