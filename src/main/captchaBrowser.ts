@@ -362,6 +362,10 @@ async function runSolve(
     return new Promise<CaptchaSolution>(resolve => {
         let settled = false;
         let win: BrowserWindow | null = null;
+        // Set when hCaptcha puts up a visual challenge (open-callback). That is
+        // the real "this session is distrusted" signal; a plain timeout or a
+        // network blip is not, and must not count toward the flag streak.
+        let visualShown = false;
 
         function finish(result: CaptchaSolution) {
             if (settled) return;
@@ -373,11 +377,13 @@ async function runSolve(
             ses.webRequest.onBeforeSendHeaders(null);
             void relay?.close();
 
-            // Flag-streak bookkeeping. A user-initiated stop is not a flag, so
-            // it leaves the streak alone; any other outcome counts.
+            // Flag-streak bookkeeping. A clean solve clears the streak. Only a
+            // failure that followed a visual challenge counts as a flag: other
+            // failures (timeout with no challenge, window closed, network) say
+            // nothing about whether the partition is burnt.
             if (result.ok) {
                 flagStreak.delete(account.id);
-            } else if (!/abandoned, run stopped/.test(result.error)) {
+            } else if (visualShown) {
                 flagStreak.set(account.id, (flagStreak.get(account.id) ?? 0) + 1);
             }
 
@@ -423,6 +429,7 @@ async function runSolve(
                     }
                 } else if (message === "NITOR:SHOW") {
                     log.info("Captcha", "hCaptcha put up a visual challenge, opening the window");
+                    visualShown = true;
                     if (win && !win.isDestroyed()) {
                         win.show();
                         win.focus();
